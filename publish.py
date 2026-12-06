@@ -1,13 +1,12 @@
 """Assemble the public ORE release at the GitHub Pages project path."""
 import base64
-from concurrent.futures import ThreadPoolExecutor
+import tarfile
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
-from time import sleep
-from urllib.parse import quote
-from urllib.request import urlopen
+from tempfile import TemporaryDirectory
+from urllib.request import urlretrieve
 import zlib
 
 ORIGIN = 'https://ore-objects-and-worlds.handybulb3.chatgpt.site'
@@ -26,24 +25,18 @@ def write(name, data):
     target.write_bytes(data)
 
 
-def retrieve(item):
-    name, digest = item
-    for attempt in range(4):
-        try:
-            with urlopen(ORIGIN + '/' + quote(name) + '?release=' + digest[:12], timeout=75) as response:
-                data = response.read()
+# Keep all artwork and films on GitHub so a release has no dependency on
+# another host at build time. Text editions can be updated in the manifest.
+ASSET = 'https://github.com/summerlin1004-creator/ore/releases/download/v1.0.0/ore-public-site.tar.gz'
+with TemporaryDirectory() as tmp:
+    bundle = Path(tmp) / 'site.tar.gz'
+    urlretrieve(ASSET, bundle)
+    with tarfile.open(bundle, 'r:gz') as archive:
+        for name, digest in release['files'].items():
+            data = archive.extractfile(name).read()
             if sha256(data).hexdigest() != digest:
                 raise ValueError('Checksum mismatch for ' + name)
             write(name, data)
-            return
-        except Exception:
-            if attempt == 3:
-                raise
-            sleep(2 ** attempt)
-
-
-with ThreadPoolExecutor(max_workers=8) as pool:
-    list(pool.map(retrieve, release['files'].items()))
 for name, content in json.loads(zlib.decompress(base64.b64decode(release['text_zlib']))).items():
     write(name, content.encode())
 (ROOT / '.nojekyll').touch()
