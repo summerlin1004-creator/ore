@@ -1,0 +1,76 @@
+name: Review keepsake entrance
+on:
+  push:
+    branches: [review/ore-keepsake-entry]
+    paths: [release.json, .github/workflows/keepsake-browser.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Browse the published package at the Pages base path
+        run: |
+          python3 publish.py
+          mkdir -p /tmp/ore-review
+          ln -s "$PWD/public" /tmp/ore-review/ore
+          python3 -m http.server 8100 --directory /tmp/ore-review >/tmp/server.log 2>&1 &
+          python3 -m pip install -q selenium pillow
+          python3 - <<'PY'
+          import base64,io,time
+          from PIL import Image
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.webdriver.common.keys import Keys
+          from selenium.webdriver.support.ui import WebDriverWait
+          from selenium.webdriver import ActionChains
+          o=webdriver.ChromeOptions()
+          for a in ['--headless=new','--no-sandbox','--disable-dev-shm-usage','--window-size=1440,900','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']:o.add_argument(a)
+          o.set_capability('goog:loggingPrefs',{'browser':'ALL'})
+          d=webdriver.Chrome(options=o);w=WebDriverWait(d,25);js=d.execute_script
+          url='http://localhost:8100/ore/'
+          def el(sel):return w.until(lambda _:d.find_element(By.CSS_SELECTOR,sel))
+          def settled():w.until(lambda _:js("return !document.documentElement.dataset.oreTravel"))
+          def snap(name):
+           im=Image.open(io.BytesIO(d.get_screenshot_as_png())).convert('RGB');im.thumbnail((640,420));b=io.BytesIO();im.save(b,format='JPEG',quality=66);print('IMAGE',name,base64.b64encode(b.getvalue()).decode(),flush=True)
+          def opened():w.until(lambda _:el('#atelier-box').get_attribute('aria-expanded')=='true')
+          def nofog():assert not d.find_elements(By.CSS_SELECTOR,'.ore-air,.ore-cover')
+          def ready(sel):
+           e=el(sel)
+           ActionChains(d).move_to_element(e).perform()
+           w.until(lambda _:not 'type-pending' in (e.get_attribute('class') or ''))
+           return e
+          try:
+           d.get(url);b=el('#atelier-box');ready('#atelier-title')
+           assert b.get_attribute('aria-expanded')=='false' and el('#atelier-paths').get_attribute('inert') is not None
+           assert js("return Array.from(document.querySelectorAll('.case-art img')).every(im=>im.complete && im.naturalWidth)")
+           nofog();time.sleep(.8);snap('cover')
+           span=js("return document.querySelector('.box-journey').offsetHeight-document.querySelector('.atelier').offsetHeight")
+           js("window.scrollTo({top:arguments[0],behavior:'instant'})",int(span*.45))
+           w.until(lambda _:js("return +document.querySelector('.atelier').style.getPropertyValue('--opening')>.36"))
+           assert js("return +document.querySelector('.atelier').style.getPropertyValue('--opening')<.56")
+           js("window.scrollTo({top:0,behavior:'instant'})");w.until(lambda _:js("return +document.querySelector('.atelier').style.getPropertyValue('--opening')<.02"))
+           b.click();opened();snap('open')
+           el('.studio-path').click();ready('#studio-hello');settled();time.sleep(.65);snap('studio');nofog()
+           el('.greeting-enter').click();w.until(lambda _:el('.tour-stage').get_attribute('data-arrival')=='rooms')
+           d.back();el('#atelier-box');opened();settled()
+           el('.explore-path').click();ready('#atlas-title');settled();nofog();el('.atlas-continue').click()
+           w.until(lambda _:js("const r=document.querySelector('.atlas-leaf').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight"))
+           time.sleep(.65);el('.atlas-leaf[data-season=summer]').click();el('body[data-season=summer] .scene');nofog()
+           d.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{'width':390,'height':844,'deviceScaleFactor':1,'mobile':True})
+           d.execute_cdp_cmd('Emulation.setTouchEmulationEnabled',{'enabled':True,'maxTouchPoints':5})
+           d.get(url);el('#atelier-box').click();opened();snap('phone')
+           assert js("return document.documentElement.scrollWidth<=innerWidth+1")
+           el('.explore-path').click();el('#atlas-title');w.until(lambda _:js("return !document.getElementById('atlas-title').classList.contains('type-pending')"));settled()
+           d.execute_cdp_cmd('Emulation.setEmulatedMedia',{'features':[{'name':'prefers-reduced-motion','value':'reduce'}]})
+           d.get(url);el('#atelier-box').send_keys(Keys.ENTER);opened()
+           w.until(lambda _:js("return document.activeElement.matches('.studio-path')"));d.switch_to.active_element.send_keys(Keys.ENTER);el('#studio-hello')
+           assert js("return getComputedStyle(document.querySelector('.hello-arrive')).animationName==='none'")
+           errors=[x['message'] for x in d.get_log('browser') if x['level']=='SEVERE' and ('Uncaught' in x['message'] or '404' in x['message']) and 'favicon' not in x['message']];assert not errors,errors
+           print('PASS all entrances, reverse scroll, history, selected artwork, keyboard and reduced motion, mobile',flush=True)
+          except Exception:
+           print('FAILED',d.current_url,js("return [innerWidth,innerHeight,scrollY,document.body.className,document.querySelector('.atelier')?.className,document.activeElement?.className]"),flush=True);snap('failure');raise
+          finally:d.quit()
+          PY
