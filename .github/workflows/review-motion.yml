@@ -57,6 +57,9 @@ jobs:
               done()
               h=js('return innerHeight')
               scroll(h*.32)
+              print('studio readings',js("return [scrollY,innerHeight,document.documentElement.scrollHeight,document.querySelector('.tour').getBoundingClientRect().top,document.querySelector('.studio-greeting').offsetHeight,document.querySelector('.studio-greeting').style.cssText,document.querySelector('.tour-stage').dataset.arrival,document.querySelector('.tour-stage>.ore-air')?.style.opacity]"),flush=True)
+              errors()
+              wait.until(lambda d:0<float(js("return getComputedStyle(document.querySelector('.greeting-center')).opacity"))<1)
               assert 0<float(js("return getComputedStyle(document.querySelector('.greeting-center')).opacity"))<1
               assert float(js("return document.querySelector('.tour-stage>.ore-air').style.opacity"))>.55
               shot('studio')
@@ -94,6 +97,9 @@ jobs:
               visible('.atlas-leaf[data-season=spring]').click();visible('body[data-season=spring] .scene');done()
               errors()
               print('PASS studio forward/reverse, room reveal, explore scroll, four walks, fast navigation, reduced motion, mobile entry')
+          except Exception:
+              print('FAILED at',driver.current_url,'readings',js("return [scrollY,innerHeight,document.body.className,document.documentElement.dataset.oreTravel,document.title]"),flush=True)
+              print('Console',driver.get_log('browser')[-8:],flush=True);shot('failure');raise
           finally:
               driver.quit()
           
