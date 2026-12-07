@@ -36,6 +36,14 @@ jobs:
           js=driver.execute_script
           def visible(sel):
               return wait.until(lambda d: next((e for e in d.find_elements(By.CSS_SELECTOR,sel) if e.is_displayed()),False))
+          def click_print(season):
+              sel='.atlas-leaf[data-season="'+season+'"]'
+              def reachable(_):
+                  return js("""const leaf=document.querySelector(arguments[0]);if(!leaf)return false;
+                      const r=leaf.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+                      const prev=window.__recentPrintCenter;window.__recentPrintCenter=y;return y>0 && y<innerHeight && leaf.contains(document.elementFromPoint(x,y)) && Math.abs((prev??-9999)-y)<1;""",sel)
+              wait.until(reachable)
+              visible(sel).click()
           def done():
               wait.until(lambda d:js("return !document.documentElement.hasAttribute('data-ore-travel') && !document.documentElement.hasAttribute('data-ore-print')"))
           def shot(name):
@@ -64,37 +72,37 @@ jobs:
               assert float(js("return document.querySelector('.tour-stage>.ore-air').style.opacity"))>.55
               shot('studio')
               scroll(0)
-              assert float(js("return getComputedStyle(document.querySelector('.greeting-center')).opacity"))>.98
+              wait.until(lambda d:float(js("return getComputedStyle(document.querySelector('.greeting-center')).opacity"))>.98)
               scroll(h*1.12)
               wait.until(lambda d:js("return document.querySelector('.tour-stage').dataset.arrival==='rooms'"))
               visible('.site-header [data-nav=worlds]').click();visible('#atlas-title');done()
               scroll(h*.44)
-              assert float(js("return getComputedStyle(document.querySelector('#atlas-title')).opacity"))<1
+              wait.until(lambda d:float(js("return getComputedStyle(document.querySelector('#atlas-title')).opacity"))<1)
               scroll(0);visible('.atlas-continue').click()
-              summer=visible('[data-season=summer].atlas-leaf');summer.click()
+              click_print('summer')
               visible('body[data-season=summer] .scene');done()
               assert js("return document.querySelector('.scene .ore-air') !== null")
               scroll(h*.58)
-              assert float(js("return document.querySelector('.scene .ore-air').style.opacity"))>.35
+              wait.until(lambda d:float(js("return document.querySelector('.scene .ore-air').style.opacity"))>.35)
               errors()
               for season in ['spring','autumn','winter']:
                   driver.get(base+'painted-walk/'+('' if season=='spring' else 'seasons/'+season+'.html'))
                   visible('.scene');assert js("return document.body.dataset.season")==season
-                  scroll(h*.58);assert float(js("return document.querySelector('.scene .ore-air').style.opacity"))>.35
+                  scroll(h*.58);wait.until(lambda d:float(js("return document.querySelector('.scene .ore-air').style.opacity"))>.35)
                   errors()
               driver.get(base);visible('.cover-studio');js("location.hash='/studio'; setTimeout(()=>location.hash='/worlds',20)")
               visible('#atlas-title');done();assert not driver.find_elements(By.ID,'studio-hello')
               reduced(True);driver.get(base);visible('.cover-worlds').click();visible('#atlas-title')
               assert js("return getComputedStyle(document.querySelector('.ore-air')).display")== 'none'
               assert js("return getComputedStyle(document.querySelector('#atlas-title')).transform")=='none'
-              visible('.atlas-continue').click();visible('.atlas-leaf[data-season=winter]').click();visible('.scene')
+              visible('.atlas-continue').click();click_print('winter');visible('.scene')
               assert js("return getComputedStyle(document.querySelector('.ore-air')).display")=='none'
               errors()
               driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{'width':390,'height':844,'deviceScaleFactor':1,'mobile':True})
               reduced(False);driver.get(base);visible('.cover-worlds').click();visible('#atlas-title');done()
               assert js('return document.documentElement.scrollWidth <= innerWidth+1')
               shot('mobile-explore');visible('.atlas-continue').click()
-              visible('.atlas-leaf[data-season=spring]').click();visible('body[data-season=spring] .scene');done()
+              click_print('spring');visible('body[data-season=spring] .scene');done()
               errors()
               print('PASS studio forward/reverse, room reveal, explore scroll, four walks, fast navigation, reduced motion, mobile entry')
           except Exception:
