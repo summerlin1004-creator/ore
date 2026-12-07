@@ -1,0 +1,100 @@
+name: Review ORE motion
+on:
+  push:
+    branches: [review/ore-dive-motion]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble candidate and open it in Chrome
+        run: |
+          python3 publish.py
+          mkdir -p /tmp/ore-web
+          ln -s "$PWD/public" /tmp/ore-web/ore
+          python3 -m http.server 8100 --bind 127.0.0.1 --directory /tmp/ore-web >/tmp/ore-server.log 2>&1 &
+          python3 -m venv /tmp/ore-review
+          /tmp/ore-review/bin/pip -q install selenium pillow
+          /tmp/ore-review/bin/python - <<'PY'
+          import os, time, json, base64, io
+          from pathlib import Path
+          from PIL import Image
+          from selenium import webdriver
+          from selenium.webdriver.common.by import By
+          from selenium.webdriver.support.ui import WebDriverWait
+          
+          opts=webdriver.ChromeOptions()
+          for arg in ['--headless=new','--no-sandbox','--disable-dev-shm-usage','--window-size=1280,840','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']:
+              opts.add_argument(arg)
+          opts.set_capability('goog:loggingPrefs',{'browser':'ALL'})
+          driver=webdriver.Chrome(options=opts)
+          wait=WebDriverWait(driver,15)
+          base='http://localhost:8100/ore/'
+          js=driver.execute_script
+          def visible(sel):
+              return wait.until(lambda d: next((e for e in d.find_elements(By.CSS_SELECTOR,sel) if e.is_displayed()),False))
+          def done():
+              wait.until(lambda d:js("return !document.documentElement.hasAttribute('data-ore-travel') && !document.documentElement.hasAttribute('data-ore-print')"))
+          def shot(name):
+              im=Image.open(io.BytesIO(driver.get_screenshot_as_png())).convert('RGB')
+              im.thumbnail((560,335));buf=io.BytesIO();im.save(buf,format='JPEG',quality=50)
+              print('SHOT',name,base64.b64encode(buf.getvalue()).decode(),flush=True)
+          def scroll(top):
+              js("window.scrollTo({top:arguments[0],behavior:'instant'})",int(top))
+              time.sleep(.18)
+          def reduced(value):
+              driver.execute_cdp_cmd('Emulation.setEmulatedMedia',{'features':[{'name':'prefers-reduced-motion','value':'reduce' if value else 'no-preference'}]})
+          def errors():
+              bad=[x['message'] for x in driver.get_log('browser') if x['level']=='SEVERE' and 'favicon' not in x['message'] and ('Uncaught' in x['message'] or '404' in x['message'])]
+              assert not bad,bad
+          try:
+              driver.get(base)
+              visible('.cover-door.cover-studio').click()
+              visible('#studio-hello')
+              done()
+              h=js('return innerHeight')
+              scroll(h*.32)
+              assert 0<float(js("return getComputedStyle(document.querySelector('.greeting-center')).opacity"))<1
+              assert float(js("return document.querySelector('.tour-stage>.ore-air').style.opacity"))>.55
+              shot('studio')
+              scroll(0)
+              assert float(js("return getComputedStyle(document.querySelector('.greeting-center')).opacity"))>.98
+              scroll(h*1.12)
+              wait.until(lambda d:js("return document.querySelector('.tour-stage').dataset.arrival==='rooms'"))
+              visible('.site-header [data-nav=worlds]').click();visible('#atlas-title');done()
+              scroll(h*.44)
+              assert float(js("return getComputedStyle(document.querySelector('#atlas-title')).opacity"))<1
+              scroll(0);visible('.atlas-continue').click()
+              summer=visible('[data-season=summer].atlas-leaf');summer.click()
+              visible('body[data-season=summer] .scene');done()
+              assert js("return document.querySelector('.scene .ore-air') !== null")
+              scroll(h*.58)
+              assert float(js("return document.querySelector('.scene .ore-air').style.opacity"))>.35
+              errors()
+              for season in ['spring','autumn','winter']:
+                  driver.get(base+'painted-walk/'+('' if season=='spring' else 'seasons/'+season+'.html'))
+                  visible('.scene');assert js("return document.body.dataset.season")==season
+                  scroll(h*.58);assert float(js("return document.querySelector('.scene .ore-air').style.opacity"))>.35
+                  errors()
+              driver.get(base);visible('.cover-studio');js("location.hash='/studio'; setTimeout(()=>location.hash='/worlds',20)")
+              visible('#atlas-title');done();assert not driver.find_elements(By.ID,'studio-hello')
+              reduced(True);driver.get(base);visible('.cover-worlds').click();visible('#atlas-title')
+              assert js("return getComputedStyle(document.querySelector('.ore-air')).display")== 'none'
+              assert js("return getComputedStyle(document.querySelector('#atlas-title')).transform")=='none'
+              visible('.atlas-continue').click();visible('.atlas-leaf[data-season=winter]').click();visible('.scene')
+              assert js("return getComputedStyle(document.querySelector('.ore-air')).display")=='none'
+              errors()
+              driver.execute_cdp_cmd('Emulation.setDeviceMetricsOverride',{'width':390,'height':844,'deviceScaleFactor':1,'mobile':True})
+              reduced(False);driver.get(base);visible('.cover-worlds').click();visible('#atlas-title');done()
+              assert js('return document.documentElement.scrollWidth <= innerWidth+1')
+              shot('mobile-explore');visible('.atlas-continue').click()
+              visible('.atlas-leaf[data-season=spring]').click();visible('body[data-season=spring] .scene');done()
+              errors()
+              print('PASS studio forward/reverse, room reveal, explore scroll, four walks, fast navigation, reduced motion, mobile entry')
+          finally:
+              driver.quit()
+          
+          PY
