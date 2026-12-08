@@ -39,4 +39,7 @@ with TemporaryDirectory() as tmp:
             write(name, data)
 for name, content in json.loads(zlib.decompress(base64.b64decode(release['text_zlib']))).items():
     write(name, content.encode())
+extra_film = Path('we-saved-you-a-seat.mp4')
+if extra_film.is_file():
+    write('assets/studio-film/we-saved-you-a-seat.mp4', extra_film.read_bytes())
 (ROOT / '.nojekyll').touch()
